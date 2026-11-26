@@ -1,0 +1,33 @@
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets and credentials
+.env
+.env.*
+*.key
+credentials.json
+secrets.json
+
+# Private user data
+private_data/
+personal_data/
+
+# Temporary runtime files
+state/
+index.json
+
+# Editor and system files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Temporary voice recordings
+recordings/
+*.wav
+*.mp3
