@@ -1,0 +1,41 @@
+{
+    "profile_id": "DEMO001",
+    "display_name": "Diva",
+    "occupation": "University student and part-time employee",
+    "timezone": "America/Chicago",
+    "currency": "USD",
+    "preferences": {
+        "communication_style": "Friendly and professional",
+        "food_preference": "Halal",
+        "preferred_cuisine": [
+            "Indian",
+            "Italian"
+        ],
+        "study_preference": "Quiet environment",
+        "preferred_workout": "Walking and strength training",
+        "travel_style": "Safe and budget-friendly",
+        "voice_style": "Calm and confident"
+    },
+    "priorities": [
+        "Academic success",
+        "Health and wellness",
+        "Financial stability",
+        "Career growth",
+        "Personal time"
+    ],
+    "daily_goals": {
+        "sleep_hours": 8,
+        "water_ml": 2000,
+        "activity_minutes": 30,
+        "study_minutes": 120,
+        "personal_time_minutes": 60
+    },
+    "decision_rules": {
+        "avoid_schedule_conflicts": true,
+        "prioritize_urgent_deadlines": true,
+        "consider_health_and_energy": true,
+        "check_budget_before_spending": true,
+        "require_approval_for_changes": true
+    },
+    "data_type": "Fictional demonstration profile"
+}

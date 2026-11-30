@@ -1,0 +1,54 @@
+{
+    "currency": "USD",
+    "month": "2026-12",
+    "monthly_income": 2600,
+    "hourly_wage": 16,
+    "savings": 1500,
+    "expenses": [
+        {
+            "category": "Rent",
+            "amount": 650
+        },
+        {
+            "category": "WiFi",
+            "amount": 25
+        },
+        {
+            "category": "Phone Bill",
+            "amount": 40
+        },
+        {
+            "category": "Transportation",
+            "amount": 250
+        },
+        {
+            "category": "Gas",
+            "amount": 90
+        },
+        {
+            "category": "Gym Membership",
+            "amount": 35
+        },
+        {
+            "category": "Groceries",
+            "amount": 220
+        },
+        {
+            "category": "Shopping",
+            "amount": 150
+        },
+        {
+            "category": "University Fees",
+            "amount": 900
+        }
+    ],
+    "financial_rules": {
+        "prioritize_essential_expenses": true,
+        "prioritize_university_fees": true,
+        "review_purchase_above": 100,
+        "check_budget_before_purchase": true,
+        "warn_if_expenses_exceed_income": true,
+        "require_approval_for_expense_changes": true
+    },
+    "data_type": "Fictional demonstration finances"
+}

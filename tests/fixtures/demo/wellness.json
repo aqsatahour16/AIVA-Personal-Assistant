@@ -1,0 +1,51 @@
+{
+    "fitness": {
+        "gym_frequency": "daily",
+        "gym_start": "19:00",
+        "gym_end": "20:00",
+        "preferred_activities": [
+            "Walking",
+            "Cardio",
+            "Strength training"
+        ],
+        "goal": "Improve overall fitness"
+    },
+    "nutrition": {
+        "diet_type": "Halal",
+        "preferred_cuisines": [
+            "Indian",
+            "Italian"
+        ],
+        "meals_per_day": 3,
+        "disliked_foods": [],
+        "goal": "Balanced and healthy eating"
+    },
+    "hydration": {
+        "daily_goal_ml": 2000,
+        "consumed_today_ml": 1000
+    },
+    "sleep": {
+        "target_hours": 8,
+        "last_night_hours": 5
+    },
+    "mental_wellness": {
+        "energy_level": "Low",
+        "stress_level": "High",
+        "mood": "Tired",
+        "personal_time_minutes": 60
+    },
+    "healthcare": {
+        "appointments": [],
+        "medication_reminders": []
+    },
+    "wellness_rules": {
+        "consider_energy_before_workouts": true,
+        "prioritize_rest_when_needed": true,
+        "schedule_regular_meals": true,
+        "encourage_hydration": true,
+        "allow_recovery_days": true,
+        "no_medical_diagnosis": true,
+        "no_medication_changes": true
+    },
+    "data_type": "Fictional demonstration wellness"
+}

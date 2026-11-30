@@ -1,0 +1,109 @@
+{
+    "trips": [
+        {
+            "id": "TRIP001",
+            "destination": "Chicago",
+            "departure_date": "2026-12-15",
+            "return_date": "2026-12-18",
+            "travelers": 2,
+            "status": "planned",
+            "accommodation": {
+                "type": "Hotel",
+                "status": "booked",
+                "total_cost": 320,
+                "cost_per_person": 160
+            },
+            "budget": {
+                "currency": "USD",
+                "total_per_person": 900,
+                "total_for_two": 1800,
+                "accommodation_cost_total": 320,
+                "accommodation_cost_per_person": 160,
+                "actual_expenses": []
+            }
+        }
+    ],
+    "travel_preferences": {
+        "prioritize_safety": true,
+        "budget_friendly": true,
+        "food_preference": "Halal",
+        "preferred_transport": "Public transportation",
+        "luggage_type": "Carry-on"
+    },
+    "itinerary": [
+        {
+            "day": 1,
+            "date": "2026-12-15",
+            "theme": "Arrival",
+            "activities": [
+                "Travel to Chicago",
+                "Hotel check-in",
+                "Explore downtown"
+            ]
+        },
+        {
+            "day": 2,
+            "date": "2026-12-16",
+            "theme": "Sightseeing",
+            "activities": [
+                "Millennium Park",
+                "Chicago Riverwalk",
+                "Museum visit"
+            ]
+        },
+        {
+            "day": 3,
+            "date": "2026-12-17",
+            "theme": "Shopping and Food",
+            "activities": [
+                "Explore local cafes",
+                "Shopping",
+                "Try local halal food"
+            ]
+        },
+        {
+            "day": 4,
+            "date": "2026-12-18",
+            "theme": "Departure",
+            "activities": [
+                "Hotel checkout",
+                "Return home"
+            ]
+        }
+    ],
+    "packing_checklist": [
+        {
+            "item": "Identification documents",
+            "packed": false
+        },
+        {
+            "item": "Flight tickets",
+            "packed": false
+        },
+        {
+            "item": "Winter jacket",
+            "packed": false
+        },
+        {
+            "item": "Phone charger",
+            "packed": false
+        },
+        {
+            "item": "Comfortable shoes",
+            "packed": false
+        },
+        {
+            "item": "Toiletries",
+            "packed": false
+        }
+    ],
+    "travel_rules": {
+        "check_schedule_conflicts": true,
+        "check_remaining_budget": true,
+        "prioritize_safe_routes": true,
+        "require_approval_for_changes": true,
+        "allow_real_bookings": false,
+        "never_invent_live_information": true
+    },
+    "data_type": "Fictional demonstration travel"
+}

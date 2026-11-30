@@ -1,0 +1,584 @@
+import json
+
+from agent import run_agent
+
+from memory import (
+    create_session,
+    save_message,
+    get_history,
+    search_memory,
+    list_sessions,
+    get_memories,
+    save_approved_memory,
+    clear_conversation,
+    delete_memory
+)
+
+from guardrails import (
+    check_input,
+    check_tool_result
+)
+
+
+# Conversation settings
+
+MAX_CONTEXT_MESSAGES = 6
+MAX_CONTEXT_CHARS = 3200
+MAX_RELEVANT_MEMORIES = 3
+
+
+class AIVAConversation:
+
+    def __init__(self, mode="demo", session_id=None):
+
+        if mode not in {"demo", "personal", "professor"}:
+            raise ValueError("Invalid operating mode.")
+
+        self.mode = mode
+
+        if session_id is not None:
+
+            available_sessions = list_sessions(mode)
+
+            if not any(
+                session["session_id"] == session_id
+                for session in available_sessions
+            ):
+                raise ValueError("Session not found.")
+
+        self.session_id = session_id or create_session()
+
+
+    # Retrieve conversation history
+
+
+    def history(self):
+
+        from memory import get_full_history
+
+        return get_full_history(
+            self.session_id,
+            self.mode
+        )
+
+
+    # Retrieve relevant approved memories
+
+    def recall(self, query):
+
+        return search_memory(
+            query,
+            mode=self.mode,
+            limit=MAX_RELEVANT_MEMORIES
+        )
+
+
+    # Prepare safe memory context
+
+    def build_context(self, query):
+
+        context = {
+            "conversation_history": [],
+            "relevant_memories": []
+        }
+
+        for message in get_history(
+            self.session_id,
+            self.mode,
+            limit=MAX_CONTEXT_MESSAGES
+        ):
+
+            checked = check_tool_result(
+                message["content"]
+            )
+
+            if checked["allowed"]:
+
+                context["conversation_history"].append({
+                    "role": message["role"],
+                    "content": checked["text"][:600]
+                })
+
+        memories = self.recall(query)
+
+        for memory in memories["matches"]:
+
+            checked = check_tool_result(
+                memory["content"]
+            )
+
+            if checked["allowed"]:
+
+                context["relevant_memories"].append({
+                    "category": memory["category"],
+                    "content": checked["text"][:250],
+                    "source": memory["source"]
+                })
+
+        # Keep memory context within its size limit
+
+        while len(
+            json.dumps(context, ensure_ascii=False)
+        ) > MAX_CONTEXT_CHARS:
+
+            if context["conversation_history"]:
+
+                context["conversation_history"].pop(0)
+
+            elif context["relevant_memories"]:
+
+                context["relevant_memories"].pop()
+
+            else:
+                break
+
+        return context
+
+
+    # Process a conversation message
+
+    def chat(self, user_input, token=None):
+
+        checked = check_input(user_input)
+
+        if not checked["allowed"]:
+
+            self._conversation_pending = None
+
+            return run_agent(
+                user_input,
+                mode=self.mode
+            )
+
+        safe_input = checked["text"]
+
+
+        from hitl import (
+            list_pending,
+            approve_request,
+            deny_request
+        )
+
+        from approval_ui import can_manage_approvals
+
+        import time
+
+        started = time.perf_counter()
+
+        import re
+
+        decision = safe_input.strip().lower()
+
+        decision = re.sub(
+            r"[^a-z0-9' ]",
+            " ",
+            decision
+        )
+
+        decision = " ".join(decision.split())
+        decision = decision.removeprefix("aiva ")
+        decision = decision.removesuffix(" aiva")
+
+        accept = decision in {
+            "yes",
+            "yes please",
+            "yes approve it",
+            "yes please approve it",
+            "yes go ahead",
+            "yes do it",
+            "sure go ahead",
+            "go ahead please",
+            "approve",
+            "approve it",
+            "confirm",
+            "go ahead"
+        }
+
+        reject = decision in {
+            "no",
+            "no thanks",
+            "no cancel it",
+            "no don't approve",
+            "reject",
+            "deny",
+            "don't approve"
+        }
+
+        previous = getattr(
+            self,
+            "_conversation_pending",
+            None
+        )
+
+        result = None
+
+        # Confirmation is tied to one request and session.
+        # Never approve a request identified by the model.
+
+        if (accept or reject) and previous:
+
+            self._conversation_pending = None
+
+            answer = "That request is no longer available."
+
+            status = "not available"
+            calls = []
+
+            if (
+                previous["session"] == self.session_id
+                and previous["mode"] == self.mode
+                and previous["token"] == token
+                and can_manage_approvals(token, self.mode)
+            ):
+
+                request_id = previous["request_id"]
+
+                current = [
+                    item
+                    for item in list_pending(self.mode)
+                    if item["id"] == request_id
+                ]
+
+                if len(current) == 1:
+
+                    if accept:
+
+                        outcome = approve_request(
+                            request_id,
+                            self.mode
+                        )
+
+                        calls = ["approve_request"]
+
+                    else:
+
+                        outcome = deny_request(
+                            request_id,
+                            self.mode
+                        )
+
+                        calls = ["deny_request"]
+
+                    status = outcome["status"]
+
+                    if (
+                        status == "executed"
+                        and outcome.get("records_changed") is True
+                    ):
+
+                        answer = (
+                            "Done! "
+                            + outcome["message"]
+                        )
+
+                    elif status == "executed":
+
+                        answer = outcome.get(
+                            "message",
+                            "The approved operation finished."
+                        )
+
+                    elif status == "denied":
+
+                        answer = "Okay, nothing changed."
+
+                    else:
+
+                        answer = outcome.get(
+                            "message",
+                            "I couldn't complete that change."
+                        )
+
+            from guardrails import check_output
+
+            result = {
+                "answer": check_output(answer)["text"],
+                "mode": self.mode,
+                "execution_path": "human_confirmation",
+                "stop_reason": status,
+                "tools_called": calls,
+                "sources": [],
+                "memory_sources": [],
+                "pending_requests": [],
+                "usage": {"total_tokens": 0},
+                "elapsed_seconds": round(
+                    time.perf_counter() - started, 3
+                )
+            }
+
+        else:
+
+            # An unrelated message invalidates the quick
+            # confirmation context, not the Approval Center.
+
+            self._conversation_pending = None
+
+            explicit_approval = decision in {
+                "approve",
+                "approve it",
+                "yes approve it",
+                "yes please approve it",
+                "confirm"
+            }
+
+            if explicit_approval:
+
+                result = {
+                    "answer": (
+                        "There is no active approval in this "
+                        "conversation. Check Approval Center."
+                    ),
+                    "mode": self.mode,
+                    "execution_path": "human_confirmation",
+                    "stop_reason": "no_active_request",
+                    "tools_called": [],
+                    "sources": [],
+                    "memory_sources": [],
+                    "pending_requests": [],
+                    "usage": {"total_tokens": 0},
+                    "elapsed_seconds": round(
+                        time.perf_counter() - started, 3
+                    )
+                }
+
+            else:
+
+                memory_context = self.build_context(safe_input)
+
+                result = run_agent(
+                    safe_input,
+                    mode=self.mode,
+                    memory_context=memory_context
+                )
+
+            requests = result.get("pending_requests", [])
+
+            if (
+                len(requests) == 1
+                and token
+                and can_manage_approvals(token, self.mode)
+            ):
+
+                self._conversation_pending = {
+                    "session": self.session_id,
+                    "mode": self.mode,
+                    "token": token,
+                    "request_id": requests[0]["request_id"]
+                }
+
+        # Save conversation messages locally
+
+        save_message(
+            self.session_id,
+            "user",
+            safe_input,
+            self.mode
+        )
+
+        save_message(
+            self.session_id,
+            "assistant",
+            result["answer"],
+            self.mode
+        )
+
+        result["session_id"] = self.session_id
+
+        return result
+
+
+    # Start a new conversation
+
+    def new_chat(self):
+
+        self._conversation_pending = None
+
+        self.session_id = create_session()
+
+        return self.session_id
+
+
+    # Retrieve available conversations
+
+    def sessions(self):
+
+        return list_sessions(self.mode)
+
+
+    # Resume an existing conversation
+
+    def resume_chat(self, session_id):
+
+        self._conversation_pending = None
+
+        sessions = self.sessions()
+
+        if not any(
+            session["session_id"] == session_id
+            for session in sessions
+        ):
+            raise ValueError("Session not found.")
+
+        self.session_id = session_id
+
+        return self.session_id
+
+
+    # Retrieve approved long-term memories
+
+    def memories(self):
+
+        return get_memories(self.mode)
+
+
+    # Clear current conversation
+
+    def clear_chat(self):
+
+        self._conversation_pending = None
+
+        return clear_conversation(
+            self.session_id,
+            self.mode
+        )
+
+
+# Interactive conversation interface
+
+if __name__ == "__main__":
+
+    conversation = AIVAConversation(mode="demo")
+
+    print("\nAIVA - Conversation Mode")
+    print("Be the DIVA, leave the rest to AIVA.")
+    print("-" * 50)
+
+    print("Session:", conversation.session_id)
+
+    print("\nAvailable commands:")
+    print("/history - View conversation history")
+    print("/memories - View approved memories")
+    print("/sessions - View saved conversations")
+    print("/resume SESSION-ID - Resume conversation")
+    print("/new - Start a new conversation")
+    print("/exit - Close AIVA")
+
+    print("-" * 50)
+
+    while True:
+
+        try:
+
+            question = input("\nYou: ").strip()
+
+            if not question:
+                continue
+
+            if question.lower() == "/exit":
+
+                print(
+                    "\nAIVA: Goodbye, Diva! "
+                    "See you soon."
+                )
+
+                break
+
+            if question.lower() == "/history":
+
+                print(json.dumps(
+                    conversation.history(),
+                    indent=2
+                ))
+
+                continue
+
+            if question.lower() == "/memories":
+
+                print(json.dumps(
+                    conversation.memories(),
+                    indent=2
+                ))
+
+                continue
+
+            if question.lower() == "/sessions":
+
+                print(json.dumps(
+                    conversation.sessions(),
+                    indent=2
+                ))
+
+                continue
+
+            if question.lower().startswith("/resume "):
+
+                session_id = question.split(
+                    maxsplit=1
+                )[1].strip()
+
+                try:
+
+                    conversation.resume_chat(
+                        session_id
+                    )
+
+                    print(
+                        "Resumed session:",
+                        conversation.session_id
+                    )
+
+                except ValueError:
+
+                    print("Session not found.")
+
+                continue
+
+            if question.lower() == "/new":
+
+                print(
+                    "New session:",
+                    conversation.new_chat()
+                )
+
+                continue
+
+            result = conversation.chat(question)
+
+            print("\nAIVA:")
+            print(result["answer"])
+
+            print(
+                "\nTools called:",
+                result["tools_called"]
+            )
+
+            print(
+                "Retrieved memory sources:",
+                result.get("memory_sources", [])
+            )
+
+            print(
+                "Stop reason:",
+                result["stop_reason"]
+            )
+
+            print(
+                "Token usage:",
+                result["usage"]["total_tokens"]
+            )
+
+            print(
+                "Response time:",
+                result["elapsed_seconds"],
+                "seconds"
+            )
+
+        except KeyboardInterrupt:
+
+            print("\nAIVA: Goodbye, Diva!")
+
+            break
+
+        except EOFError:
+
+            break

@@ -31,3 +31,73 @@ Thumbs.db
 recordings/
 *.wav
 *.mp3
+
+# Private personal schedule
+data/schedule.json
+
+# Private personal finances
+data/finances.json
+
+# Private personal wellness
+data/wellness.json
+
+# Private personal travel
+data/travel.json
+
+# Private profile and tasks
+data/profile.json
+data/tasks.json
+
+# Private documents
+private_reports/
+
+# Private authentication and access records
+auth/
+
+# Final submission privacy protections
+
+# Development backups and temporary source exports
+/backups/
+*_backup*.py
+/*.txt
+!/requirements.txt
+
+# Runtime datasets: rebuild from reviewed fictional fixtures
+/data/
+/state/
+/private_data/
+/personal_data/
+/private_reports/
+
+# Reports require individual review before publication
+/reports/
+
+# Authentication, databases and credentials
+/auth/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pem
+*.pfx
+*.key
+.streamlit/secrets.toml
+
+# Local voice binaries, models and recordings
+/whisper/
+/recordings/
+*.wav
+*.mp3
+*.m4a
+
+# Generated knowledge index
+/index.json
+
+# Local environments and caches
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.pyc

@@ -1,0 +1,59 @@
+{
+    "tasks": [
+        {
+            "id": "TASK001",
+            "title": "Review database concepts",
+            "category": "academic",
+            "deadline": "2026-12-10",
+            "estimated_minutes": 120,
+            "priority": "high",
+            "status": "pending"
+        },
+        {
+            "id": "TASK002",
+            "title": "Complete programming assignment",
+            "category": "academic",
+            "deadline": "2026-12-12",
+            "estimated_minutes": 90,
+            "priority": "high",
+            "status": "pending"
+        },
+        {
+            "id": "TASK003",
+            "title": "Prepare vacation packing checklist",
+            "category": "travel",
+            "deadline": "2026-12-14",
+            "estimated_minutes": 45,
+            "priority": "medium",
+            "status": "pending"
+        },
+        {
+            "id": "TASK004",
+            "title": "Review monthly spending",
+            "category": "finance",
+            "deadline": "2026-12-13",
+            "estimated_minutes": 20,
+            "priority": "medium",
+            "status": "pending"
+        },
+        {
+            "id": "TASK005",
+            "title": "Organize wardrobe",
+            "category": "personal",
+            "deadline": "2026-12-14",
+            "estimated_minutes": 60,
+            "priority": "low",
+            "status": "pending"
+        },
+        {
+            "id": "TASK006",
+            "title": "Complete daily walking goal",
+            "category": "fitness",
+            "deadline": "2026-12-10",
+            "estimated_minutes": 30,
+            "priority": "medium",
+            "status": "completed"
+        }
+    ],
+    "data_type": "Fictional demonstration tasks"
+}
