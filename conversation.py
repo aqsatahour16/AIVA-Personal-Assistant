@@ -1,4 +1,6 @@
 import json
+import time
+from calendar_input import event_draft, revise_draft, event_command, clean
 
 from agent import run_agent
 
@@ -99,7 +101,10 @@ class AIVAConversation:
                     "content": checked["text"][:600]
                 })
 
-        memories = self.recall(query)
+        if clean(query).lower() in {"what do you remember about me", "what are my saved memories"}:
+            memories = {"matches": get_memories(self.mode)[:MAX_RELEVANT_MEMORIES]}
+        else:
+            memories = self.recall(query)
 
         for memory in memories["matches"]:
 
@@ -144,6 +149,8 @@ class AIVAConversation:
         if not checked["allowed"]:
 
             self._conversation_pending = None
+            self._event_draft = None
+            self._memory_pending = None
 
             return run_agent(
                 user_input,
@@ -186,6 +193,12 @@ class AIVAConversation:
             "yes please approve it",
             "yes go ahead",
             "yes do it",
+            "yes that's correct",
+            "yes that is correct",
+            "that's correct",
+            "yes add it",
+            "yes please add it",
+            "yes confirm",
             "sure go ahead",
             "go ahead please",
             "approve",
@@ -198,6 +211,8 @@ class AIVAConversation:
             "no",
             "no thanks",
             "no cancel it",
+            "never mind",
+            "don't add it",
             "no don't approve",
             "reject",
             "deny",
@@ -211,13 +226,55 @@ class AIVAConversation:
         )
 
         result = None
+        from auth import has_permission
+        from guardrails import check_output
+
+        # Explicit long-term memory confirmation is a trusted UI operation,
+        # not an instruction that the model can execute from retrieved history.
+        memory_pending = getattr(self, "_memory_pending", None)
+        self._memory_pending = None
+        memory_permission = "manage_professor_memory" if self.mode == "professor" else "manage_memory"
+        memory_allowed = bool(token and self.mode in {"personal", "professor"}
+                              and has_permission(token, "view_" + self.mode)
+                              and has_permission(token, memory_permission))
+        memory_match = re.fullmatch(r"remember(?: that)?\s+(.+)", clean(safe_input), re.I)
+        if memory_pending and (accept or reject):
+            valid = (memory_allowed and memory_pending["session"] == self.session_id
+                     and memory_pending["token"] == token and memory_pending["mode"] == self.mode
+                     and time.monotonic() < memory_pending["expires"])
+            if valid and accept:
+                saved = save_approved_memory("preference", memory_pending["content"], self.mode)
+                answer, status = "Saved to your approved memories.", "memory_saved"
+                sources = ["memory:" + saved["memory_id"]]
+            else:
+                answer, status = ("Okay, I did not save that memory.", "memory_denied") if valid else ("That memory request is no longer available.", "no_active_request")
+                sources = []
+            result = {"answer": answer, "mode": self.mode, "execution_path": "human_confirmation", "stop_reason": status, "tools_called": [], "sources": sources, "memory_sources": sources, "pending_requests": [], "usage": {"total_tokens": 0}, "elapsed_seconds": round(time.perf_counter()-started,3)}
+        elif memory_match and memory_allowed:
+            content = memory_match[1].strip()
+            # Reject private-owner requests in visitor mode rather than saving them.
+            unsafe_owner = self.mode == "professor" and re.search(r"\b(?:owner|creator|aqsa)\b", content, re.I)
+            if len(content) <= 1000 and not unsafe_owner and check_tool_result(content)["allowed"]:
+                self._memory_pending = {"session": self.session_id, "mode": self.mode, "token": token, "expires": time.monotonic()+1800, "content": content}
+                answer, status = "Save this memory: " + content + "? Confirm this change?", "memory_approval_pending"
+            else:
+                answer, status = "I cannot save that memory. Please enter a short preference for this workspace.", "clarification_required"
+            result = {"answer": check_output(answer)["text"], "mode": self.mode, "execution_path": "human_confirmation", "stop_reason": status, "tools_called": [], "sources": [], "memory_sources": [], "pending_requests": [], "usage": {"total_tokens": 0}, "elapsed_seconds": round(time.perf_counter()-started,3)}
+        elif memory_match:
+            result = {"answer": "Saving memories requires an authenticated Personal or Professor workspace.", "mode": self.mode, "execution_path": "human_confirmation", "stop_reason": "access_denied", "tools_called": [], "sources": [], "memory_sources": [], "pending_requests": [], "usage": {"total_tokens": 0}, "elapsed_seconds": round(time.perf_counter()-started,3)}
+        if result is not None:
+            self._conversation_pending = None
+            self._event_draft = None
 
         # Confirmation is tied to one request and session.
         # Never approve a request identified by the model.
 
-        if (accept or reject) and previous:
+        if result is not None:
+            pass
+        elif (accept or reject) and previous:
 
             self._conversation_pending = None
+            self._event_draft = None
 
             answer = "That request is no longer available."
 
@@ -321,7 +378,12 @@ class AIVAConversation:
                 "confirm"
             }
 
-            if explicit_approval:
+            if reject and getattr(self, "_event_draft", None):
+                self._event_draft = None
+                result = {"answer": "Okay, I discarded the event draft. Nothing changed.", "mode": self.mode, "execution_path": "human_confirmation", "stop_reason": "denied", "tools_called": [], "sources": [], "memory_sources": [], "pending_requests": [], "usage": {"total_tokens": 0}, "elapsed_seconds": round(time.perf_counter()-started,3)}
+            elif accept and getattr(self, "_event_draft", None):
+                result = {"answer": "I still need the missing event date or times, or a different time if there was a conflict. Nothing has been added.", "mode": self.mode, "execution_path": "controlled_action", "stop_reason": "clarification_required", "tools_called": [], "sources": [], "memory_sources": [], "pending_requests": [], "usage": {"total_tokens": 0}, "elapsed_seconds": round(time.perf_counter()-started,3)}
+            elif explicit_approval:
 
                 result = {
                     "answer": (
@@ -344,12 +406,39 @@ class AIVAConversation:
             else:
 
                 memory_context = self.build_context(safe_input)
-
-                result = run_agent(
-                    safe_input,
-                    mode=self.mode,
-                    memory_context=memory_context
-                )
+                # Preserve only explicit user-provided calendar fields within this
+                # authenticated session. Retrieved history cannot authorize actions.
+                old_draft = getattr(self, "_event_draft", None)
+                self._event_draft = None
+                current_draft = None
+                command_input = safe_input
+                draft_allowed = bool(token and self.mode in {"personal", "professor"} and can_manage_approvals(token, self.mode))
+                if draft_allowed:
+                    try:
+                        current_draft = event_draft(safe_input)
+                        if current_draft is None and old_draft and (
+                            old_draft["session"] == self.session_id and old_draft["mode"] == self.mode
+                            and old_draft["token"] == token and time.monotonic() < old_draft["expires"]
+                        ):
+                            current_draft = revise_draft(old_draft["fields"], safe_input)
+                            if current_draft and current_draft.get("date") and current_draft.get("start") and current_draft.get("end"):
+                                command_input = event_command(current_draft)
+                                # A revised proposal replaces only this session's prior request.
+                                if previous and previous["session"] == self.session_id and previous["mode"] == self.mode and previous["token"] == token:
+                                    deny_request(previous["request_id"], self.mode)
+                            elif current_draft:
+                                command_input = "Add " + current_draft["title"]
+                                if current_draft.get("date"):
+                                    command_input += " on " + current_draft["date"]
+                                    if current_draft.get("start"):
+                                        command_input += " at " + current_draft["start"]
+                                else:
+                                    command_input += " to my schedule"
+                    except ValueError:
+                        current_draft = None
+                result = run_agent(command_input, mode=self.mode, memory_context=memory_context)
+                if current_draft and result.get("execution_path") == "controlled_action" and result.get("stop_reason") in {"clarification_required", "schedule_conflict", "approval_pending"}:
+                    self._event_draft = {"session": self.session_id, "mode": self.mode, "token": token, "expires": time.monotonic()+1800, "fields": current_draft}
 
             requests = result.get("pending_requests", [])
 
@@ -392,6 +481,8 @@ class AIVAConversation:
     def new_chat(self):
 
         self._conversation_pending = None
+        self._event_draft = None
+        self._memory_pending = None
 
         self.session_id = create_session()
 
@@ -410,6 +501,8 @@ class AIVAConversation:
     def resume_chat(self, session_id):
 
         self._conversation_pending = None
+        self._event_draft = None
+        self._memory_pending = None
 
         sessions = self.sessions()
 
@@ -436,6 +529,8 @@ class AIVAConversation:
     def clear_chat(self):
 
         self._conversation_pending = None
+        self._event_draft = None
+        self._memory_pending = None
 
         return clear_conversation(
             self.session_id,

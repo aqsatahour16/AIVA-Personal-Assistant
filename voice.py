@@ -78,12 +78,12 @@ def listen(audio_bytes):
                 str(executable),
                 "-m", str(model),
                 "-f", str(audio_path),
-                "-l", "auto",
+                "-l", "en",
                 "-t", "4",
                 "-otxt",
                 "-of", str(output_path),
                 "-nt",
-                "--prompt", "AIVA, personal AI assistant."
+                "--prompt", "AIVA, personal AI assistant. Calendar dates, months, appointments, AM and PM."
             ],
             cwd=str(executable.parent),
             capture_output=True,

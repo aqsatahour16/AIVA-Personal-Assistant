@@ -258,10 +258,11 @@ def _execute_action_locked(action, parameters, mode):
         dataset = "schedule"
         data = load_data(dataset, mode)
 
+        from calendar_input import classify_event
         data["events"].append({
             "id": "EV-" + uuid.uuid4().hex[:12],
             "title": title,
-            "category": "personal",
+            "category": classify_event(title),
             "date": target.isoformat(),
             "start": start.strftime("%H:%M"),
             "end": end.strftime("%H:%M"),

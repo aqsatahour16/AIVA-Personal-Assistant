@@ -33,6 +33,7 @@ from data_loader import load_data
 from tools import get_schedule
 from intelligence import retrieve_context
 from action_commands import handle_command, fast_answer
+from calendar_input import parse_date, parse_clock, clean, DATE
 
 
 client = OpenAI(
@@ -511,57 +512,11 @@ def validate_action(arguments, mode):
 # ==================================================
 
 def convert_time(value):
-
-    value = value.strip().upper()
-
-    value = re.sub(
-        r"(?<=\d)(AM|PM)$",
-        r" \1",
-        value
-    )
-
-    for time_format in (
-        "%I:%M %p",
-        "%I %p",
-        "%H:%M"
-    ):
-
-        try:
-
-            return datetime.strptime(
-                value,
-                time_format
-            ).strftime("%H:%M")
-
-        except ValueError:
-            continue
-
-    raise ValueError(
-        "Invalid time format."
-    )
+    return parse_clock(value)
 
 
 def convert_date(value):
-
-    for date_format in (
-        "%B %d, %Y",
-        "%B %d %Y",
-        "%Y-%m-%d"
-    ):
-
-        try:
-
-            return datetime.strptime(
-                value.strip(),
-                date_format
-            ).strftime("%Y-%m-%d")
-
-        except ValueError:
-            continue
-
-    raise ValueError(
-        "Invalid date format."
-    )
+    return parse_date(value)
 
 
 # ==================================================
@@ -913,14 +868,34 @@ def run_agent(
         if quick is not None:
 
             execution_path = "fast_retrieval"
+            checked_quick = check_tool_result(quick["answer"])
+            if not checked_quick["allowed"]:
+                return finish("The retrieved information could not be displayed safely.", "tool_result_blocked")
 
-            tools_called.append(quick["tool"])
-            sources.add(quick["source"])
+            if quick.get("tool"):
+                tools_called.append(quick["tool"])
+            if quick.get("source"):
+                sources.add(quick["source"])
+            sources.update(quick.get("sources", []))
 
             return finish(
-                quick["answer"],
+                checked_quick["text"],
                 "answer"
             )
+
+        # Explicit recall requests can use the approved memory data directly.
+        recall_text = clean(safe_input).lower()
+        if re.fullmatch(r"(?:what do you remember about me|what are my saved memories|what is my preferred .+|what's my preferred .+|when do i prefer to .+)", recall_text):
+            context, _ = prepare_memory_context(memory_context)
+            memories = context["relevant_memories"]
+            if memories:
+                memory_used = True
+                memory_sources = [entry["source"] for entry in memories]
+                sources.update(memory_sources)
+                execution_path = "fast_memory"
+                return finish("From your approved memories: " + "; ".join(entry["content"] for entry in memories), "answer")
+            if recall_text in {"what do you remember about me", "what are my saved memories"}:
+                return finish("I don't have any matching approved memories to share. You can save preferences in Knows Me.", "answer")
 
         # VERIFIED CURRENT SCHEDULE WORKFLOW
 
@@ -929,8 +904,8 @@ def run_agent(
             r"\s+(?:my\s+)?"
             r"(?:(work|academic|daily)\s+)?"
             r"(?:schedule|shift|events)"
-            r"\s+(?:on|for)\s+(.+?)\s*[?.!]?\s*",
-            safe_input,
+            rf"(?:\s+(?:on|for))?\s+({DATE})",
+            clean(safe_input),
             re.IGNORECASE
         )
 
@@ -1188,19 +1163,18 @@ def run_agent(
             )
 
 
+        # Explicit schedule mutations which did not match a supported command
+        # must not become invented approvals or unrelated task operations.
+        if re.match(r"^(?:add|create|schedule|move|reschedule|remove|cancel|delete|skip|restore)\b", clean(safe_input), re.I) and re.search(r"\b(schedule|calendar|planner|event|exam|appointment|meeting|shift)\b", clean(safe_input), re.I):
+            execution_path = "controlled_action"
+            return finish(
+                "I haven't changed your planner. For a new event, give its title, date, start and end time. To move or cancel an event, give its title and date.",
+                "clarification_required"
+            )
+
         # ==========================================
         # NORMAL AI WORKFLOW
         # ==========================================
-
-        schedule = load_data(
-            "schedule",
-            mode
-        )
-
-        reference_date = schedule.get(
-            "reference_date",
-            "Unknown"
-        )
 
         # Prepare relevant memories
 
@@ -1217,6 +1191,10 @@ def run_agent(
 
         system_prompt = (
             load_soul()
+            + "\nCurrent local date: " + datetime.now().strftime("%A, %B %d, %Y")
+            + "\nCurrent local time: " + datetime.now().strftime("%I:%M %p")
+            + "\nUse this system date and time as authoritative."
+            + "\nNever infer today's date from fictional records or conversation history."
             + "\nKeep technical source paths out of conversational answers."
             + "\nSource metadata is recorded separately by the application."
             + "\nUse natural 12-hour times with AM or PM."
@@ -1232,7 +1210,6 @@ def run_agent(
                 if mode == "professor"
                 else ""
             )
-            + "\nReference date: " + reference_date
 
             + "\nUse tools for current recorded facts."
 
@@ -1349,6 +1326,7 @@ def run_agent(
 
             if isinstance(source, str):
                 sources.add(source)
+            sources.update(item for item in result.get("sources", []) if isinstance(item, str))
 
             verified_context.append({
                 "tool": tool_name,
@@ -1494,11 +1472,13 @@ def run_agent(
         # PLAN - ACT - OBSERVE LOOP
         # ==========================================
 
+        force_final = False
+        read_cache = {}
         for turn in range(MAX_TURNS):
 
             active_tools = (
                 deepcopy(AGENT_TOOLS)
-                if turn < MAX_TURNS - 1
+                if turn < MAX_TURNS - 1 and not force_final
                 else []
             )
 
@@ -1512,7 +1492,7 @@ def run_agent(
             # Prevent memory content from triggering
             # model-generated approval requests.
 
-            if has_memory:
+            if has_memory or mode == "demo":
 
                 active_tools = [
                     spec
@@ -1521,10 +1501,16 @@ def run_agent(
                     != "request_action"
                 ]
 
-            output_limit = budget.reserve(
-                messages,
-                active_tools
-            )
+            try:
+                output_limit = budget.reserve(messages, active_tools)
+            except BudgetExceeded:
+                # A tool-rich retry can be too expensive even with useful records in context.
+                # Try a smaller, tool-free final answer; the same hard budget still applies.
+                if not active_tools or not (verified_context or turn > 0):
+                    raise
+                active_tools = []
+                output_limit = budget.reserve(messages, active_tools, output_limit=300)
+                force_final = True
 
             arguments = {
                 "model": MODEL,
@@ -1694,11 +1680,14 @@ def run_agent(
                                 mode
                             )
 
-                        result = dispatch_tool(
-                            name,
-                            parameters,
-                            mode=mode
-                        )
+                        key = (name, json.dumps(parameters, sort_keys=True))
+                        if name != "request_action" and key in read_cache:
+                            result = read_cache[key]
+                            force_final = True
+                        else:
+                            result = dispatch_tool(name, parameters, mode=mode)
+                            if name != "request_action":
+                                read_cache[key] = result
 
                     except ValueError as error:
 
@@ -1871,7 +1860,7 @@ def run_agent(
 
         return finish(
             "AIVA stopped safely: "
-            + str(error),
+            + str(error) + " Try one specific request at a time. No unapproved changes were made.",
             "budget_limit"
         )
 

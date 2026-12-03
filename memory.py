@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 import uuid
 
@@ -265,7 +266,8 @@ def search_memory(query, mode="demo", limit=5):
     if not isinstance(limit, int) or not 1 <= limit <= 10:
         raise ValueError("Invalid search limit.")
 
-    keywords = set(query.lower().split())
+    stopwords = {"what", "when", "where", "which", "who", "how", "do", "does", "did", "my", "me", "i", "a", "an", "the", "is", "are", "was", "were", "you", "your", "to", "of", "for", "in", "on", "and", "about", "please", "can", "could", "would", "it", "that"}
+    keywords = set(re.findall(r"[a-z0-9]+", query.lower())) - stopwords
 
     memories = get_memories(mode)
 
@@ -279,10 +281,8 @@ def search_memory(query, mode="demo", limit=5):
             + memory["content"]
         ).lower()
 
-        score = sum(
-            1 for keyword in keywords
-            if keyword in content
-        )
+        words = set(re.findall(r"[a-z0-9]+", content))
+        score = len(keywords & words)
 
         if score > 0:
 

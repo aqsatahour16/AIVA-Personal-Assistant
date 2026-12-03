@@ -101,3 +101,7 @@ venv/
 __pycache__/
 .pytest_cache/
 *.pyc
+
+# Local source review archives and patch backups
+/AIVA_*.zip
+*.py.*_backup

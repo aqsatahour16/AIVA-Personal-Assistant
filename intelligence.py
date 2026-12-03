@@ -13,6 +13,7 @@ from tools import (
 )
 
 from data_loader import load_data, get_source
+from calendar_input import extract_date
 
 
 def identify_topics(text):
@@ -98,13 +99,9 @@ def retrieve_context(question, history, mode):
     if "tomorrow" in text or "night reset" in text:
         target += timedelta(days=1)
 
-    explicit_date = re.search(r"\d{4}-\d{2}-\d{2}", text)
-
+    explicit_date = extract_date(text)
     if explicit_date:
-        try:
-            target = date.fromisoformat(explicit_date.group())
-        except ValueError:
-            pass
+        target = date.fromisoformat(explicit_date)
 
     if "travel" in topics:
         add("get_travel_plan", get_travel_plan)
@@ -147,6 +144,8 @@ def retrieve_context(question, history, mode):
                     event for event in data["events"]
                     if event.get("date", "") >= date.today().isoformat()
                     and not event.get("recurrence")
+                    and not event.get("cancelled", False)
+                    and event.get("date") not in event.get("excluded_dates", [])
                 ]
 
                 events.sort(key=lambda event: (

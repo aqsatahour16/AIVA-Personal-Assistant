@@ -31,99 +31,26 @@ def readable_time(value):
     ).strftime("%I:%M %p").lstrip("0")
 
 
-def parse_date(value):
-
-    value = value.strip().lower()
-
-    value = re.sub(
-        r"(?<=\d)(st|nd|rd|th)\b",
-        "",
-        value
-    )
-
-    value = value.replace(" of ", " ")
-    value = value.removeprefix("the ")
-    value = value.replace(",", "")
-
-    if value == "today":
-        return date.today().isoformat()
-
-    if value == "tomorrow":
-        return (
-            date.today() + timedelta(days=1)
-        ).isoformat()
-
-    for fmt in (
-        "%Y-%m-%d",
-        "%B %d %Y",
-        "%d %B %Y",
-        "%b %d %Y",
-        "%d %b %Y"
-    ):
-
-        try:
-            return datetime.strptime(
-                value, fmt
-            ).date().isoformat()
-
-        except ValueError:
-            pass
-
-    for fmt in (
-        "%B %d",
-        "%d %B",
-        "%b %d",
-        "%d %b"
-    ):
-
-        try:
-            parsed = datetime.strptime(
-                value + " " + str(date.today().year),
-                fmt + " %Y"
-            )
-
-            return parsed.date().isoformat()
-
-        except ValueError:
-            pass
-
-    raise ValueError("Please specify a valid date.")
+from calendar_input import parse_date, parse_clock, clean, event_draft, DATE
 
 
-def handle_command(question, mode):
+def _cancel_restore_command(question, mode):
 
-    text = question.strip()
-
-    text = re.sub(
-        r"^(?:hey\s+)?aiva[,\s]+",
-        "",
-        text,
-        flags=re.IGNORECASE
-    )
-
-    text = text.rstrip("?.!")
+    text = clean(question)
 
     match = re.fullmatch(
-        r"(?:please\s+)?"
-        r"(remove|cancel|skip|restore)\s+"
-        r"(?:my\s+|the\s+)?"
-        r"(.+?)\s+"
-        r"(?:(?:on|for)\s+)?"
-        r"(today|tomorrow|\d{4}-\d{2}-\d{2}|"
-        r"(?:the\s+)?"
-        r"\d{1,2}(?:st|nd|rd|th)?\s+"
-        r"(?:of\s+)?[a-z]+(?:\s+\d{4})?|"
-        r"[a-z]+\s+\d{1,2}(?:st|nd|rd|th)?"
-        r"(?:,?\s+\d{4})?)",
-        text,
-        re.IGNORECASE
+        rf"(?:remove|cancel|skip|restore|delete)\s+(?:my\s+|the\s+)?(.+?)(?:\s+(?:from|in)\s+my\s+(?:schedule|calendar|planner))?(?:\s+(?:on|for))?\s+({DATE})",
+        text, re.I
     )
+    # Keep the operation separate from the event title.
+    if match:
+        match = (text.split()[0], *match.groups())
 
     if not match:
 
         if re.match(
             r"^(?:please\s+)?"
-            r"(remove|cancel|skip|restore)\b",
+            r"(remove|cancel|skip|restore|delete)\b",
             text,
             re.IGNORECASE
         ):
@@ -144,7 +71,7 @@ def handle_command(question, mode):
             "reason": "access_denied"
         }
 
-    verb, title, date_text = match.groups()
+    verb, title, date_text = match
 
     try:
 
@@ -159,11 +86,8 @@ def handle_command(question, mode):
 
     title = title.lower().strip()
 
-    title = re.sub(
-        r"\s+(session|routine)$",
-        "",
-        title
-    )
+    if title in {"gym session", "gym routine"}:
+        title = "gym"
 
     data = load_data("schedule", mode)
 
@@ -186,7 +110,9 @@ def handle_command(question, mode):
 
         event_title = event["title"].lower()
 
-        matches_title = title == event_title
+        matches_title = title == event_title or (
+            len(title) >= 3 and re.search(r"\b" + re.escape(title) + r"\b", event_title) is not None
+        )
 
         if title == "gym":
 
@@ -290,7 +216,7 @@ def handle_command(question, mode):
 # FAST READ-ONLY ANSWERS
 # ==================================================
 
-def fast_answer(question, mode):
+def _basic_fast_answer(question, mode):
 
     text = question.lower().strip().rstrip("?.!")
 
@@ -390,7 +316,7 @@ def fast_answer(question, mode):
     )
 
     if not events:
-        return None
+        return {"answer": "No upcoming " + ("exams" if exam_question else "trips") + " are recorded.", "tool": "get_upcoming_events", "source": get_source("schedule", mode)}
 
     if travel_question or "next exam" in text:
 
@@ -427,21 +353,7 @@ def fast_answer(question, mode):
 
 def advanced_command(question, mode):
 
-    text = question.strip().rstrip("?.!")
-
-    text = re.sub(
-        r"^(?:hey\s+)?aiva[,\s]+",
-        "",
-        text,
-        flags=re.IGNORECASE
-    )
-
-    text = re.sub(
-        r"^please\s+",
-        "",
-        text,
-        flags=re.IGNORECASE
-    )
+    text = clean(question)
 
     def reply(answer, reason="clarification_required"):
 
@@ -479,85 +391,34 @@ def advanced_command(question, mode):
             "pending": result
         }
 
-    def parse_clock(value):
-
-        value = value.strip().upper()
-
-        value = re.sub(
-            r"(?<=\d)(AM|PM)$",
-            r" \1",
-            value
-        )
-
-        for fmt in ("%I:%M %p", "%I %p", "%H:%M"):
-
-            try:
-                return datetime.strptime(
-                    value, fmt
-                ).strftime("%H:%M")
-
-            except ValueError:
-                pass
-
-        raise ValueError("Please include AM or PM.")
-
-    # CREATE AN EVENT
-
-    match = re.fullmatch(
-        r"(?:add|create|schedule)\s+"
-        r"(?:(?:a|an)\s+)?"
-        r"(.+?)\s+on\s+(.+?)\s+from\s+"
-        r"(.+?)\s+(?:to|-)\s+(.+)",
-        text,
-        re.IGNORECASE
-    )
-
-    if match:
-
-        title, day, start, end = match.groups()
-
-        try:
-
-            target = parse_date(day)
-
-            start = parse_clock(start)
-            end = parse_clock(end)
-
-            if start >= end:
-
-                return reply(
-                    "What time should the event finish?"
-                )
-
-        except ValueError:
-
-            return reply(
-                "Please give me a valid date and both times."
-            )
-
-        return propose(
-            "create_event",
-            {
-                "title": title,
-                "date": target,
-                "start": start,
-                "end": end
-            },
-            (
-                "Add " + title
-                + " on " + readable_date(target)
-                + " from " + readable_time(start)
-                + " to " + readable_time(end) + "?"
-            ),
-            "schedule"
-        )
+    # Create a calendar event from explicit user-provided fields.
+    try:
+        draft = event_draft(text)
+    except ValueError as error:
+        return reply(str(error))
+    if draft is not None:
+        if mode not in {"personal", "professor"}:
+            return reply("Changes are restricted in Guest Demo.", "access_denied")
+        if not draft["date"]:
+            return reply("What date should I schedule " + draft["title"] + " for?")
+        if not draft["start"] or not draft["end"]:
+            return reply("What start and end times should I use?" if not draft["start"] else "What time should the event finish?")
+        if draft["start"] >= draft["end"]:
+            return reply("End time must be after start time on the same day.")
+        events = get_schedule(draft["date"], mode)["events"]
+        overlaps = [e for e in events if max(e["start"], draft["start"]) < min(e["end"], draft["end"])]
+        if overlaps:
+            return reply("That time overlaps with " + "; ".join(e["title"] for e in overlaps) + ". Please choose a different time.", "schedule_conflict")
+        return propose("create_event", draft,
+            "Add " + draft["title"] + " on " + draft["date"]
+            + " from " + readable_time(draft["start"]) + " to " + readable_time(draft["end"]) + "?", "schedule")
 
     # RESCHEDULE AN EXISTING NON-RECURRING EVENT
 
     match = re.fullmatch(
         r"(?:move|reschedule)\s+"
         r"(?:my\s+|the\s+)?"
-        r"(.+?)\s+on\s+(.+?)\s+to\s+"
+        rf"(.+?)(?:\s+on)?\s+({DATE})\s+to\s+"
         r"(.+?)\s*(?:\s+to\s+|\s*-\s*)(.+)",
         text,
         re.IGNORECASE
@@ -612,6 +473,11 @@ def advanced_command(question, mode):
                 "is not supported yet.",
                 "validation_failed"
             )
+
+        overlaps = [other for other in events if other["id"] != event["id"]
+                    and max(other["start"], start) < min(other["end"], end)]
+        if overlaps:
+            return reply("That time overlaps with " + "; ".join(other["title"] for other in overlaps) + ". Please choose another time.", "schedule_conflict")
 
         return propose(
             "reschedule_event",
@@ -694,6 +560,18 @@ def advanced_command(question, mode):
             "tasks"
         )
 
+    # Update a recorded expense amount only through the approval workflow.
+    match = re.fullmatch(r"(?:update|change|set)\s+(?:my\s+)?(.+?)\s+(?:budget|expense|spending)(?:\s+amount)?\s+to\s+\$?\s*(\d+(?:\.\d{1,2})?)(?:\s+dollars)?", text, re.I)
+    if match:
+        category, amount = match.groups()
+        data = load_data("finances", mode)
+        matches = [e for e in data["expenses"] if e["category"].casefold() == category.casefold()]
+        if len(matches) != 1:
+            return reply("Which saved expense category do you mean?")
+        category = matches[0]["category"]
+        amount = float(amount)
+        return propose("update_expense", {"category":category, "amount":amount}, f"Set {category} to ${amount:,.2f}?", "finances")
+
     # RECORD ADDITIONAL SPENDING
 
     match = re.fullmatch(
@@ -774,9 +652,6 @@ def advanced_command(question, mode):
     return None
 
 
-_original_handle_command = handle_command
-
-
 def handle_command(question, mode):
 
     result = advanced_command(question, mode)
@@ -784,17 +659,109 @@ def handle_command(question, mode):
     if result is not None:
         return result
 
-    return _original_handle_command(question, mode)
+    return _cancel_restore_command(question, mode)
 
 
-
-
-_original_fast_answer = fast_answer
 
 
 def fast_answer(question, mode):
 
-    text = question.lower().strip().rstrip("?.!")
+    text = clean(question).lower()
+
+    from tools import detect_conflicts, get_travel_plan, simulate_purchase
+    purchase = re.fullmatch(r"can i afford (?:an? )?(?:optional )?\$\s*(\d+(?:\.\d{1,2})?)\s+(.+?)(?: from my remaining monthly budget)?", text)
+    if purchase:
+        amount, item = purchase.groups()
+        if float(amount) > 0:
+            data = simulate_purchase(float(amount), item, mode)
+            answer = (f"The ${float(amount):,.2f} purchase fits your recorded budget; ${data['balance_after_purchase']:,.2f} would remain." if data["affordable"] else f"You cannot afford that purchase within your recorded budget; you would be ${abs(data['balance_after_purchase']):,.2f} short.")
+            return {"answer": answer, "tool":"simulate_purchase", "source":data["source"]}
+    trip_date = re.fullmatch(rf"where am i (?:travelling|traveling|going) on ({DATE})", text)
+    if trip_date:
+        target = parse_date(trip_date[1])
+        data = get_travel_plan(mode=mode)
+        trips = [t for t in data["trips"] if t.get("departure_date") == target]
+        return {"answer": ("Your recorded departure on " + target + " is to " + "; ".join(t["destination"] for t in trips) + ".") if trips else "No recorded trip departs on " + target + ".", "tool":"get_travel_plan", "source":data["source"]}
+    if re.fullmatch(r"(?:what is|what's) (?:today's date|the date today|the current date|the date)|what date is it(?: today)?|what day is it(?: today)?", text):
+        return {"answer": "Today is " + date.today().strftime("%A, %B %d, %Y") + ".", "tool": "system_clock", "source": "system:local_clock"}
+    if re.fullmatch(r"(?:what is|what's) (?:the time|the current time|the time now)|what time is it(?: now)?", text):
+        return {"answer": "It is " + datetime.now().strftime("%I:%M %p").lstrip("0") + ".", "tool": "system_clock", "source": "system:local_clock"}
+
+    if re.fullmatch(r"(?:how much money do i have (?:left|remaining)(?: this month)?|what is my remaining (?:monthly )?budget|what's my remaining (?:monthly )?budget|how much (?:money )?(?:is|do i have) (?:left|remaining) (?:in )?my (?:monthly )?budget)", text):
+        return _basic_fast_answer("What is my remaining budget?", mode)
+    if re.fullmatch(r"(?:what is|what's) my monthly income|how much (?:is my monthly income|do i earn (?:a|per) month)", text):
+        data = analyze_budget(mode)
+        return {"answer": f"Your recorded monthly income is ${data['monthly_income']:,.2f}.", "tool":"analyze_budget", "source":data["source"]}
+
+    conflict = re.fullmatch(rf"(?:do i have (?:any )?(?:scheduling |schedule )?conflicts|(?:show me|check|tell me)(?: my)? (?:schedule |scheduling )?conflicts)(?:\s+(?:on|for))?\s+({DATE})", text, re.I)
+    overlap_question = re.fullmatch(rf"do (?:my|the) .+ and .+ overlap on ({DATE})(?:\?\s*explain the conflict)?", text, re.I)
+    if conflict or overlap_question:
+        target = parse_date((conflict or overlap_question)[1])
+        data = detect_conflicts(target, mode)
+        lines = [c["event_1"] + " overlaps with " + c["event_2"] + " from " + readable_time(c["overlap_start"]) + " to " + readable_time(c["overlap_end"]) for c in data["conflicts"]]
+        return {"answer": ("Conflicts on " + target + ": " + "; ".join(lines) + ".") if lines else "No recorded scheduling conflicts on " + target + ".", "tool":"detect_conflicts", "source":data["source"]}
+
+
+    if re.fullmatch(
+        r"(?:what is|what's|show me|tell me)\s+"
+        r"(?:my\s+)?(?:fitness plan|workout plan|gym schedule)"
+        r"(?:\s+for)?\s+(today|tomorrow|yesterday)",
+        text
+    ):
+        from datetime import timedelta
+        from tools import get_fitness_plan
+
+        offset = 0
+
+        if text.endswith("tomorrow"):
+            offset = 1
+        elif text.endswith("yesterday"):
+            offset = -1
+
+        target = (date.today() + timedelta(days=offset)).isoformat()
+
+        data = get_fitness_plan(target, mode)
+        events = data["scheduled_workouts"]
+
+        if events:
+            details = [
+                event["title"]
+                + " from " + readable_time(event["start"])
+                + " to " + readable_time(event["end"])
+                for event in events
+            ]
+
+            answer = (
+                "Your fitness schedule for "
+                + readable_date(target)
+                + ": " + "; ".join(details) + "."
+            )
+        else:
+            answer = (
+                "You have no scheduled workouts on "
+                + readable_date(target) + "."
+            )
+
+        if data["schedule_conflicts"]:
+            answer += " There are scheduling conflicts that day."
+
+        return {
+            "answer": answer,
+            "tool": "get_fitness_plan",
+            "source": get_source("schedule", mode),
+            "sources": data["sources"]
+        }
+
+    travel_details = re.fullmatch(r"(?:tell me about my (?:upcoming|next|planned(?: .+)? )?trip|(?:what is|what's) my travel plan)", text)
+    if travel_details:
+        data = get_travel_plan(mode=mode)
+        trips = [t for t in data["trips"] if t.get("status") in {"planned", "confirmed", "booked"}]
+        if len(trips) == 1:
+            trip = trips[0]
+            details = ["Destination: " + str(trip.get("destination", "Not recorded"))]
+            for key, label in (("departure_date", "Departure"), ("return_date", "Return")):
+                if trip.get(key): details.append(label + ": " + str(trip[key]))
+            return {"answer": "; ".join(details) + ".", "tool": "get_travel_plan", "source": data["source"]}
 
     travel_query = re.search(
         r"\b(travel|trip|vacation|hotel|accommodation)\b",
@@ -842,7 +809,7 @@ def fast_answer(question, mode):
             trips = matching
 
         if len(trips) != 1:
-            return _original_fast_answer(question, mode)
+            return _basic_fast_answer(question, mode)
 
         trip = trips[0]
 
@@ -879,5 +846,5 @@ def fast_answer(question, mode):
                 "source": get_source("travel", mode)
             }
 
-    return _original_fast_answer(question, mode)
+    return _basic_fast_answer(question, mode)
 
